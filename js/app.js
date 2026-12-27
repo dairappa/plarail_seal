@@ -162,7 +162,7 @@ function init() {
     }
   });
 
-  setImageLoadedCallback(() => { renderPreview(); if (project.items.find(i => i.id === selectedId)?.type === 'image') update(); });
+  setImageLoadedCallback(() => { renderPreview(); if (['image', 'drawing'].includes(project.items.find(i => i.id === selectedId)?.type)) update(); });
   if (document.fonts) {
     document.fonts.addEventListener('loadingdone', () => renderPreview());
   }
@@ -373,12 +373,18 @@ function renderList() {
       b.tabIndex = -1;                                  // キーボードは li 上のショートカットで操作
       b.addEventListener('click', e => { e.stopPropagation(); fn(); }); return b;
     };
+    const lockB = mk(it.locked ? '固定中' : '固定', it.locked ? '固定を外す' : '固定する', () => toggleItemLock(idx));
+    lockB.classList.add('lock-btn'); lockB.setAttribute('aria-pressed', String(!!it.locked));
+    const delB = mk('✕', '削除', () => deleteItem(idx));
+    delB.disabled = !!it.locked;
     actions.append(
+      lockB,
       mk('↑', '上へ', () => moveItem(idx, -1)),
       mk('↓', '下へ', () => moveItem(idx, 1)),
       mk('⧉', '複製', () => duplicateItem(idx)),
-      mk('✕', '削除', () => deleteItem(idx)),
+      delB,
     );
+    if (it.locked) li.classList.add('locked');
     li.append(sw, name, meta, actions);
     li.addEventListener('click', () => selectItem(it.id));
     li.addEventListener('focus', () => { if (selectedId !== it.id) selectItem(it.id); });
@@ -392,6 +398,8 @@ function renderList() {
         if (next) selectItem(next.id);
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault(); deleteItem(idx);
+      } else if (!mod && !alt && (e.key === 'l' || e.key === 'L')) {
+        e.preventDefault(); toggleItemLock(idx);
       } else if (mod && (e.key === 'd' || e.key === 'D')) {
         e.preventDefault(); duplicateItem(idx);
       } else if (e.key === 'Enter' || e.key === ' ') {
@@ -463,8 +471,17 @@ function duplicateItem(idx) {
   requestFocus('item:' + c.id);
   update();
 }
+function toggleItemLock(idx) {
+  const it = project.items[idx];
+  it.locked = !it.locked;
+  requestFocus('item:' + it.id);
+  update();
+  toast(it.locked ? `「${itemLabel(it)}」を固定しました` : `「${itemLabel(it)}」の固定を外しました`);
+}
+
 function deleteItem(idx) {
   const it = project.items[idx];
+  if (it.locked) { toast('固定中のシールは削除できません。先に固定を外してください'); return; }
   project.items.splice(idx, 1);
   if (selectedId === it.id) selectedId = (project.items[idx] || project.items[idx - 1])?.id || null;
   if (selectedId) requestFocus('item:' + selectedId); else requestFocus('#btn-add');
@@ -747,6 +764,41 @@ function renderEditor() {
     acts.append(fitBtn, reset); sm.appendChild(acts);
   };
 
+  /** 図形シールの中の画像: 差し替え・背景の透明化・余白の切り詰め・縦横比 */
+  const imageShapeFields = (sf, cur) => {
+    cur.edits = normalizeEdits(cur.edits);
+    const E = cur.edits;
+    const rep = document.createElement('input'); rep.type = 'file'; rep.accept = 'image/*';
+    rep.addEventListener('change', async () => {
+      const file = rep.files[0]; if (!file) return;
+      try { const r = await downscaleDataURL(await readImageFile(file)); cur.src = r.src; cur.h = cur.w * it.w * r.h / r.w / it.h; update(); }
+      catch (e) { toast('画像を読み込めませんでした。PNG / JPEG / SVG を選んでください'); }
+    });
+    sf.appendChild(field('画像を差し替える', rep));
+    sf.appendChild(check('背景を透明にする（外周の色を自動で推定）', () => E.removeBg.enabled, v => {
+      E.removeBg.enabled = v;
+      const src = getImage(cur.src);
+      if (v && src && !E.removeBg._detected) {
+        const c = document.createElement('canvas'); c.width = src.naturalWidth; c.height = src.naturalHeight;
+        const cx = c.getContext('2d', { willReadFrequently: true }); cx.drawImage(src, 0, 0);
+        const det = detectBorderColor(cx.getImageData(0, 0, c.width, c.height));
+        if (det) E.removeBg.color = det; else { E.removeBg.enabled = false; toast('この画像は背景がすでに透明です'); }
+        E.removeBg._detected = true;
+      }
+    }));
+    if (E.removeBg.enabled) row(sf, color('消す色', () => E.removeBg.color, v => { E.removeBg.color = v; }), field('許容範囲 %', num(() => E.removeBg.tolerance, v => { E.removeBg.tolerance = v; }, 1, 0)));
+    sf.appendChild(check('透明な余白を切り詰める', () => E.trim, v => { E.trim = v; }));
+    const fit = document.createElement('button'); fit.type = 'button'; fit.className = 'btn small';
+    fit.textContent = '縦横比を画像に合わせる（幅基準）'; fit.dataset.key = keyFor('縦横比を画像に合わせる');
+    fit.addEventListener('click', () => {
+      const img = getEditedImage(cur); if (!img) return;
+      const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+      cur.h = cur.w * it.w * ih / iw / it.h;
+      requestFocus(fit.dataset.key); update();
+    });
+    sf.appendChild(fit);
+  };
+
   /** 背景（単色 / ストライプ / グラデーション）の編集 UI */
   const backgroundEditor = () => {
     const f = fillOf(it); it.fill = f;
@@ -883,9 +935,10 @@ function renderEditor() {
       onLive: () => renderPreview(),
       onCommit: () => { requestFocus(canvasKey); update(); },
       onDelete: sh => { it.shapes.splice(it.shapes.indexOf(sh), 1); requestFocus(canvasKey); update(); },
+      onSelect: () => { requestFocus(canvasKey); update(); },
     }));
     const cn = document.createElement('p'); cn.className = 'note';
-    cn.textContent = '図形をクリックして選び、ドラッグで移動、四隅の四角で大きさ（Shift で縦横比を保つ）、上の丸で回転（Shift で 15° ずつ）。多角形は青い点で頂点を動かせます。キーボードでは矢印キーで移動、Alt＋矢印で大きさ、[ ] で回転、Delete で削除。';
+    cn.textContent = '図形をクリックして選び、ドラッグで移動、四隅の四角で大きさ（Shift で縦横比を保つ）、上の丸で回転（Shift で 15° ずつ）。多角形は青い点で頂点を動かせます。キーボードでは矢印キーで移動、Alt＋矢印で大きさ、[ ] で回転、Delete で削除。スマホでは、まだ選んでいない図形は 1 回目のタップで選ぶだけです。動かしたくない図形は一覧の「固定」を押してください。';
     sc.appendChild(cn);
     const add = document.createElement('div'); add.className = 'row shape-add';
     for (const [label, mk] of [['＋ 四角', () => makeShape('rect')], ['＋ 丸', () => makeShape('ellipse')],
@@ -896,6 +949,25 @@ function renderEditor() {
       b.addEventListener('click', () => { const sh = mk(); it.shapes.push(sh); selectShape(it, sh.id); requestFocus(canvasKey); update(); });
       add.appendChild(b);
     }
+    // 画像を図形として読み込む
+    const imgIn = document.createElement('input'); imgIn.type = 'file'; imgIn.accept = 'image/*'; imgIn.hidden = true;
+    imgIn.setAttribute('aria-label', '重ねる画像ファイル');
+    const addImg = document.createElement('button'); addImg.type = 'button'; addImg.className = 'btn small'; addImg.textContent = '＋ 画像';
+    addImg.dataset.key = keyFor('＋ 画像'); addImg.setAttribute('aria-label', '画像を読み込んで重ねる');
+    addImg.addEventListener('click', () => imgIn.click());
+    imgIn.addEventListener('change', async () => {
+      const file = imgIn.files[0]; if (!file) return;
+      try {
+        const r = await downscaleDataURL(await readImageFile(file));
+        // 画像の縦横比のまま、シールの幅の 6 割（高さに収まらなければ高さに合わせる）
+        let wmm = it.w * 0.6, hmm = wmm * r.h / r.w;
+        if (hmm > it.h * 0.9) { hmm = it.h * 0.9; wmm = hmm * r.w / r.h; }
+        const sh = makeShape('image', { src: r.src, w: wmm / it.w, h: hmm / it.h });
+        it.shapes.push(sh); selectShape(it, sh.id); requestFocus(canvasKey); update();
+        toast(`画像を重ねました（${r.w}×${r.h} px）`);
+      } catch (e) { toast('画像を読み込めませんでした。PNG / JPEG / SVG を選んでください'); }
+    });
+    add.append(addImg, imgIn);
     sc.appendChild(add);
 
     // 重なり順の一覧（上が手前）
@@ -905,20 +977,27 @@ function renderEditor() {
     [...it.shapes].reverse().forEach(sh => {
       const i = it.shapes.indexOf(sh), n = it.shapes.length;
       const li = document.createElement('li'); if (sh === cur) li.classList.add('active');
-      const sw = document.createElement('span'); sw.className = 'shape-swatch'; sw.style.background = sh.color;
+      const sw = document.createElement('span'); sw.className = 'shape-swatch';
+      if (sh.kind === 'image' && sh.src) { sw.style.backgroundImage = `url("${sh.src}")`; sw.style.backgroundSize = 'contain'; sw.style.backgroundRepeat = 'no-repeat'; sw.style.backgroundPosition = 'center'; sw.style.backgroundColor = '#fff'; }
+      else sw.style.background = sh.color;
       const pick = document.createElement('button'); pick.type = 'button'; pick.className = 'shape-pick';
       pick.textContent = `${SHAPE_KINDS[sh.kind] || '図形'}${sh.hidden ? '（非表示）' : ''}`;
       pick.setAttribute('aria-pressed', String(sh === cur)); pick.dataset.key = `${it.id}:図形:${sh.id}:選ぶ`;
-      pick.setAttribute('aria-label', `${n - i} 番目の図形: ${SHAPE_KINDS[sh.kind] || '図形'} ${sh.color}${sh.hidden ? '（非表示）' : ''}を選ぶ`);
+      pick.setAttribute('aria-label', `${n - i} 番目の図形: ${SHAPE_KINDS[sh.kind] || '図形'}${sh.kind === 'image' ? '' : ' ' + sh.color}${sh.hidden ? '（非表示）' : ''}を選ぶ`);
       pick.addEventListener('click', () => { selectShape(it, sh.id); requestFocus(pick.dataset.key); update(); });
       const acts = document.createElement('span'); acts.className = 'band-actions';
       const mk = (label, aria, fn, disabled) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn small'; b.textContent = label; b.setAttribute('aria-label', aria); b.disabled = !!disabled; b.dataset.key = `${it.id}:図形:${sh.id}:${aria}`; b.addEventListener('click', fn); return b; };
+      const lockLabel = sh.locked ? '固定を外す' : '固定する';
+      const lockB = mk(sh.locked ? '固定中' : '固定', lockLabel, () => { sh.locked = !sh.locked; requestFocus(`${it.id}:図形:${sh.id}:${sh.locked ? '固定を外す' : '固定する'}`); update(); });
+      lockB.classList.add('lock-btn'); lockB.setAttribute('aria-pressed', String(!!sh.locked));
+      if (sh.locked) li.classList.add('locked');
       acts.append(
+        lockB,
         mk('↑', '手前へ', () => { [it.shapes[i + 1], it.shapes[i]] = [it.shapes[i], it.shapes[i + 1]]; requestFocus(`${it.id}:図形:${sh.id}:手前へ`); update(); }, i === n - 1),
         mk('↓', '奥へ', () => { [it.shapes[i - 1], it.shapes[i]] = [it.shapes[i], it.shapes[i - 1]]; requestFocus(`${it.id}:図形:${sh.id}:奥へ`); update(); }, i === 0),
         mk(sh.hidden ? '表示' : '隠す', sh.hidden ? '表示する' : '隠す', () => { sh.hidden = !sh.hidden; requestFocus(`${it.id}:図形:${sh.id}:${sh.hidden ? '表示する' : '隠す'}`); update(); }),
         mk('⧉', '複製', () => { const c = makeShape(sh.kind, { ...JSON.parse(JSON.stringify(sh)), x: sh.x + 0.05, y: sh.y + 0.05 }); it.shapes.splice(i + 1, 0, c); selectShape(it, c.id); requestFocus(`${it.id}:図形:${c.id}:選ぶ`); update(); }),
-        mk('✕', '削除', () => { it.shapes.splice(i, 1); requestFocus(canvasKey); update(); }),
+        mk('✕', '削除', () => { it.shapes.splice(i, 1); requestFocus(canvasKey); update(); }, !!sh.locked),
       );
       li.append(sw, pick, acts); ul.appendChild(li);
     });
@@ -928,11 +1007,16 @@ function renderEditor() {
     // 選択中の図形
     if (cur) {
       const sf = sec('選択中の図形');
+      const lockedFrom = root.querySelectorAll('input, select, textarea, button').length;   // ここから下が、この図形の欄
       const mm = v => Math.round(v * 100) / 100;
-      row(sf, field('形', sel(Object.entries(SHAPE_KINDS), () => cur.kind, v => { cur.kind = v; if (v === 'polygon' && (!cur.points || cur.points.length < 3)) cur.points = POLYGON_PRESETS.triangle.points.map(p => p.slice()); })),
-        field('見た目', sel([['flat', 'ベタ塗り'], ['glow', '光って見える'], ['lens', 'レンズ風'], ['dots', 'LED の粒'], ['off', '消灯']], () => cur.style, v => { cur.style = v; })));
-      row(sf, color('色', () => cur.color, v => { cur.color = v; }));
-      if (cur.style === 'dots') row(sf, field('粒の数（短い辺）', num(() => cur.dots, v => { cur.dots = Math.max(1, Math.min(12, Math.round(v))); }, 1, 1)));
+      if (cur.kind === 'image') {
+        imageShapeFields(sf, cur);
+      } else {
+        row(sf, field('形', sel(Object.entries(SHAPE_KINDS).filter(([k]) => k !== 'image'), () => cur.kind, v => { cur.kind = v; if (v === 'polygon' && (!cur.points || cur.points.length < 3)) cur.points = POLYGON_PRESETS.triangle.points.map(p => p.slice()); })),
+          field('見た目', sel([['flat', 'ベタ塗り'], ['glow', '光って見える'], ['lens', 'レンズ風'], ['dots', 'LED の粒'], ['off', '消灯']], () => cur.style, v => { cur.style = v; })));
+        row(sf, color('色', () => cur.color, v => { cur.color = v; }));
+        if (cur.style === 'dots') row(sf, field('粒の数（短い辺）', num(() => cur.dots, v => { cur.dots = Math.max(1, Math.min(12, Math.round(v))); }, 1, 1)));
+      }
       row(sf, field('中心 X mm', num(() => mm(cur.x * it.w), v => { cur.x = v / it.w; }, 0.05, -100)), field('中心 Y mm', num(() => mm(cur.y * it.h), v => { cur.y = v / it.h; }, 0.05, -100)));
       row(sf, field('幅 mm', num(() => mm(cur.w * it.w), v => { cur.w = Math.max(0.05, v) / it.w; }, 0.05, 0.05)), field('高さ mm', num(() => mm(cur.h * it.h), v => { cur.h = Math.max(0.05, v) / it.h; }, 0.05, 0.05)));
       row(sf, field('回転 °', num(() => cur.rotate || 0, v => { cur.rotate = v; }, 1, -360)), field('角の丸み %', num(() => cur.radius || 0, v => { cur.radius = Math.max(0, Math.min(50, v)); }, 1, 0)));
@@ -954,6 +1038,13 @@ function renderEditor() {
         delV.setAttribute('aria-label', `頂点 ${vi + 1} を削除`); delV.disabled = cur.points.length <= 3;
         delV.addEventListener('click', () => { cur.points.splice(vi, 1); normalizePolygon(it, cur); vertexSel.set(cur.id, Math.max(0, vi - 1)); requestFocus(addKey); update(); });
         va.append(addV, delV); sv.appendChild(va);
+      }
+      if (cur.locked) {
+        // 固定中の図形は、数値欄も変えられないようにする
+        [...root.querySelectorAll('input, select, textarea, button')].slice(lockedFrom).forEach(el => { el.disabled = true; });
+        const ln = document.createElement('p'); ln.className = 'note';
+        ln.textContent = 'この図形は固定中です。一覧の「固定中」を押すと、また編集できます。';
+        sf.insertBefore(ln, sf.children[1] || null);
       }
     }
     backgroundEditor();
@@ -1079,6 +1170,29 @@ function renderEditor() {
     s1.appendChild(note);
     if (it.src) imageEditor();
     backgroundEditor();
+  }
+
+  if (it.locked) {
+    // 固定中: 先頭に案内と「固定を外す」を出し、それ以外の入力はすべて変更できなくする
+    const banner = document.createElement('div'); banner.className = 'lock-banner'; banner.setAttribute('role', 'status');
+    const msg = document.createElement('span'); msg.textContent = 'このシールは固定中です。誤って変えたり消したりしないよう、編集できなくしています。';
+    const un = document.createElement('button'); un.type = 'button'; un.className = 'btn small'; un.textContent = '固定を外す';
+    un.dataset.key = `${it.id}:固定を外す`;
+    un.addEventListener('click', () => { it.locked = false; requestFocus(un.dataset.key.replace('固定を外す', '固定する')); update(); });
+    banner.append(msg, un);
+    for (const el of root.querySelectorAll('input, select, textarea, button, canvas')) {
+      if (el.tagName === 'CANVAS') { el.tabIndex = -1; el.style.pointerEvents = 'none'; el.setAttribute('aria-disabled', 'true'); }
+      else el.disabled = true;
+    }
+    root.prepend(banner);
+  } else {
+    const lockRow = document.createElement('div'); lockRow.className = 'row lock-row';
+    const lk = document.createElement('button'); lk.type = 'button'; lk.className = 'btn small'; lk.textContent = 'このシールを固定する';
+    lk.dataset.key = `${it.id}:固定する`;
+    lk.setAttribute('aria-label', 'このシールを固定する（誤って変えたり消したりしないように）');
+    lk.addEventListener('click', () => { it.locked = true; requestFocus(`${it.id}:固定を外す`); update(); });
+    lockRow.appendChild(lk);
+    root.prepend(lockRow);
   }
 
   const thumbWrap = sec('拡大プレビュー');

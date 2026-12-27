@@ -364,6 +364,78 @@ dState = await page.evaluate(k => ({ pressed: document.querySelector(`[data-key=
 c('一覧の図形を Enter で選ぶと、選択中になりフォーカスが残る', dState.pressed === 'true' && dState.focus === shapePickKey, JSON.stringify(dState));
 c('「このシールだけ画像で保存」ボタンがある', await page.evaluate(id => !!document.querySelector(`[data-key="${id}::画像で保存"]`), dId));
 
+// 図形の固定: 一覧で固定すると、キャンバスで触っても選ばれず動かず、数値欄と削除が無効になる
+let shs = await shapeState();
+const lockTarget = shs.at(-1);   // 一番手前の図形
+await page.click(`[data-key="${dId}:図形:${lockTarget.id}:選ぶ"]`);
+await page.click(`[data-key="${dId}:図形:${lockTarget.id}:固定する"]`);
+await page.waitForTimeout(100);
+let lk = await page.evaluate(([id, sid]) => ({ locked: window.__app.project.items.find(i => i.id === id).shapes.find(s => s.id === sid).locked,
+  pressed: document.querySelector(`[data-key="${id}:図形:${sid}:固定を外す"]`)?.getAttribute('aria-pressed'), focus: document.activeElement.dataset.key,
+  del: document.querySelector(`[data-key="${id}:図形:${sid}:削除"]`).disabled, field: document.querySelector(`[data-key^="${id}:選択中の図形:幅 mm"]`).disabled }), [dId, lockTarget.id]);
+c('図形を固定すると、ボタンが「固定中」になり、削除と数値欄が無効になる。フォーカスはボタンに残る', lk.locked && lk.pressed === 'true' && lk.del && lk.field && lk.focus === `${dId}:図形:${lockTarget.id}:固定を外す`, JSON.stringify(lk));
+await page.focus(`[data-key="${ck}"]`);
+await page.keyboard.press('ArrowRight');
+await page.waitForTimeout(80);
+shs = await shapeState();
+c('固定中の図形は矢印キーでも動かない', shs.at(-1).x === lockTarget.x, `${shs.at(-1).x} / ${lockTarget.x}`);
+const cb2 = await page.locator(`[data-key="${ck}"]`).boundingBox();
+const lx = cb2.x + 16 + lockTarget.x * 6 * Math.min(330 / 6, 250 / 4), ly = cb2.y + 16 + lockTarget.y * 4 * Math.min(330 / 6, 250 / 4);
+await page.mouse.move(lx, ly); await page.mouse.down(); await page.mouse.move(lx + 30, ly, { steps: 4 }); await page.mouse.up();
+await page.waitForTimeout(120);
+shs = await shapeState();
+c('固定中の図形はドラッグしても動かない（タップは下の図形に届く）', shs.find(x => x.id === lockTarget.id).x === lockTarget.x, JSON.stringify(shs.find(x => x.id === lockTarget.id)));
+await page.click(`[data-key="${dId}:図形:${lockTarget.id}:選ぶ"]`).catch(() => {});
+await page.click(`[data-key="${dId}:図形:${lockTarget.id}:固定を外す"]`);
+await page.waitForTimeout(100);
+
+// タッチ: まだ選んでいない図形は、1 回目は選ぶだけで動かない
+shs = await shapeState();
+const other = shs.find(x => x.id !== lockTarget.id && x.kind !== 'rect') || shs[0];
+const tch = await page.evaluate(([k, sid, W2, H2]) => {
+  const cv = document.querySelector(`[data-key="${k}"]`), r = cv.getBoundingClientRect(), it = window.__app.project.items.at(-1), sh = it.shapes.find(s => s.id === sid);
+  const css = Math.min(330 / W2, 250 / H2), x = r.left + 16 + sh.x * W2 * css, y = r.top + 16 + sh.y * H2 * css;
+  const ev = (type, dx) => cv.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 7, pointerType: 'touch', clientX: x + dx, clientY: y, isPrimary: true }));
+  ev('pointerdown', 0); ev('pointermove', 20); ev('pointerup', 20);
+  return { x0: sh.x };
+}, [ck, other.id, 6, 4]);
+await page.waitForTimeout(120);
+shs = await shapeState();
+const selNow = await page.evaluate(id => document.querySelector(`[data-key^="${id}:図形:"][aria-pressed="true"].shape-pick`)?.dataset.key, dId);
+c('タッチ: まだ選んでいない図形は、1 回目のタップで選ぶだけで動かない', shs.find(x => x.id === other.id).x === tch.x0 && selNow === `${dId}:図形:${other.id}:選ぶ`, JSON.stringify({ selNow, x: shs.find(x => x.id === other.id).x, x0: tch.x0 }));
+
+// 画像を図形として重ねる: 縦横比のまま入り、画像の設定欄に名前がある
+const png2x1 = await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 200; c.height = 100; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 200, 100); x.fillStyle = '#1d3f8f'; x.fillRect(40, 20, 120, 60); return c.toDataURL('image/png').split(',')[1]; });
+const nBefore = (await shapeState()).length;
+await page.setInputFiles('#editor input[aria-label="重ねる画像ファイル"]', { name: 'logo.png', mimeType: 'image/png', buffer: Buffer.from(png2x1, 'base64') });
+await page.waitForFunction(n => window.__app.project.items.at(-1).shapes.length > n, nBefore);
+await page.waitForTimeout(200);
+const imgSh = (await shapeState()).at(-1);
+const imgInfo = await page.evaluate(() => {
+  const nameOf = el => el.getAttribute('aria-label') || (el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`)?.textContent.trim()) || el.closest('label')?.textContent.trim() || (el.textContent || '').trim();
+  return { focus: document.activeElement.dataset.key, unnamed: [...document.querySelectorAll('#editor input, #editor select, #editor button')].filter(el => el.getClientRects().length > 0 && !nameOf(el)).map(el => el.dataset.key || el.type),
+    hasRemove: [...document.querySelectorAll('#editor label')].some(l => l.textContent.includes('背景を透明にする')) };
+});
+c('「＋ 画像」で画像が縦横比のまま（2:1）手前に入り、キャンバスにフォーカスが移る', imgSh.kind === 'image' && Math.abs((imgSh.w * W) / (imgSh.h * H) - 2) < 0.01 && imgInfo.focus === ck, JSON.stringify({ imgSh, f: imgInfo.focus }));
+c('画像の欄（差し替え・背景の透明化・切り詰め・縦横比）に名前がある', imgInfo.unnamed.length === 0 && imgInfo.hasRemove, imgInfo.unnamed.join(', '));
+
+// シールの固定: 一覧で L を押すと固定され、Delete でも消えず、編集欄が無効になる
+const itemKey = `item:${dId}`;
+const nItems = await page.evaluate(() => window.__app.project.items.length);
+await page.focus(`[data-key="${itemKey}"]`);
+await page.keyboard.press('l');
+await page.waitForTimeout(100);
+await page.keyboard.press('Delete');
+await page.waitForTimeout(100);
+lk = await page.evaluate(([id, n]) => ({ n: window.__app.project.items.length, locked: window.__app.project.items.find(i => i.id === id)?.locked,
+  disabled: [...document.querySelectorAll('#editor input, #editor select, #editor button')].filter(el => !el.disabled).map(el => el.dataset.key || el.textContent),
+  canvasTab: document.querySelector(`#editor canvas.shape-canvas`)?.tabIndex }), [dId, nItems]);
+c('シールを L で固定すると、Delete でも消えず、編集欄は「固定を外す」以外すべて無効になる', lk.n === nItems && lk.locked && lk.disabled.length === 1 && lk.disabled[0] === `${dId}:固定を外す` && lk.canvasTab === -1, JSON.stringify(lk));
+await page.click(`[data-key="${dId}:固定を外す"]`);
+await page.waitForTimeout(100);
+lk = await page.evaluate(id => ({ locked: window.__app.project.items.find(i => i.id === id).locked, focus: document.activeElement.dataset.key }), dId);
+c('「固定を外す」で編集できるようになり、フォーカスは「このシールを固定する」に移る', !lk.locked && lk.focus === `${dId}:固定する`, JSON.stringify(lk));
+
 // ---------------------------------------------------------------- 8c. プリセットの選択画面
 await page.focus('#btn-preset');
 await page.keyboard.press('Enter');

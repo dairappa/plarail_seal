@@ -67,6 +67,8 @@ textarea { resize: vertical; min-height: 60px; }
   border: 1px solid var(--border); background: #fff; color: var(--text); white-space: nowrap;
 }
 .btn:hover { background: #f5f7fa; }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn:disabled:hover { background: #fff; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 700; }
 .btn.primary:hover { background: #ffb02e; border-color: #ffb02e; }
 .btn:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -278,3 +280,11 @@ dialog form { text-align: right; margin-top: 12px; }
 .shape-swatch { width: 18px; height: 18px; border-radius: 3px; border: 1px solid #999; flex: none; }
 .shape-pick { flex: 1; text-align: left; font: inherit; font-size: 13px; background: none; border: none; cursor: pointer; padding: 4px; color: var(--text); }
 .shape-pick:focus-visible { outline: 2px solid var(--accent); }
+
+/* 固定 */
+.lock-btn[aria-pressed="true"] { background: var(--accent-weak); border-color: var(--accent); color: var(--link); font-weight: 700; }
+.item-list li.locked .name::after, .shape-list li.locked .shape-pick::after { content: '（固定中）'; color: var(--muted); font-size: 11px; }
+.lock-banner { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 10px; border-radius: 6px; background: var(--accent-weak); border: 1px solid var(--accent); font-size: 13px; margin-bottom: 8px; }
+.lock-banner span { flex: 1 1 200px; }
+.lock-row { justify-content: flex-end; margin-bottom: 4px; }
+#editor :disabled { cursor: not-allowed; }

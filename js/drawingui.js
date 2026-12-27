@@ -1,5 +1,7 @@
 // 図形シールの編集キャンバス: クリックで選択、ドラッグで移動、四隅で大きさ、上の丸で回転、多角形は頂点を動かす。
 // キーボード: 矢印キーで移動（Shift で大きく）、Alt+矢印で大きさ、[ ] で回転、Tab 以外の操作はこのキャンバス上で完結する
+// 固定した図形（locked）は、キャンバスでは選べず動かせない（タップは下の図形に届く）。
+// タッチ操作では、まだ選んでいない図形は 1 回目のタップで選ぶだけにして、スクロール中の誤操作を防ぐ
 import { drawItem, shapePath, shapeFrame } from './render.js';
 
 const selected = new Map();   // シールの id → 選択中の図形の id
@@ -52,10 +54,12 @@ export function buildShapeCanvas(item, api) {
   const describe = () => {
     const sh = selectedShape(item);
     const n = item.shapes.length;
-    cv.setAttribute('aria-label', sh
-      ? `図形の編集。${n} 個のうち ${item.shapes.indexOf(sh) + 1} 番目を選択中。矢印キーで移動（Shift で大きく）、Alt と矢印キーで大きさ、[ と ] で回転、Delete で削除`
-      : '図形の編集。図形がありません');
+    cv.setAttribute('aria-label', !sh ? '図形の編集。図形がありません'
+      : sh.locked ? `図形の編集。${n} 個のうち ${item.shapes.indexOf(sh) + 1} 番目を選択中。この図形は固定中で動かせません。一覧の「固定」を外すと編集できます`
+      : `図形の編集。${n} 個のうち ${item.shapes.indexOf(sh) + 1} 番目を選択中。矢印キーで移動（Shift で大きく）、Alt と矢印キーで大きさ、[ と ] で回転、Delete で削除`);
   };
+  // 動かせる図形がなければ、指でページをスクロールできるようにする
+  cv.style.touchAction = item.shapes.some(sh => !sh.locked && !sh.hidden) ? 'none' : 'pan-x pan-y';
 
   // 取っ手の位置（キャンバスの px）。f は shapeFrame（px）、回転済み
   const handles = (sh, f) => {
@@ -79,6 +83,15 @@ export function buildShapeCanvas(item, api) {
     if (!sh) { describe(); return; }
     const f = shapeFrame(sh, item, padMm, padMm, S);
     const h = handles(sh, f);
+    if (sh.locked) {
+      // 固定中: 灰色の点線の枠だけ（取っ手は出さない）
+      ctx.strokeStyle = 'rgba(80,80,80,.9)'; ctx.lineWidth = 1.5 * dpr; ctx.setLineDash([3 * dpr, 3 * dpr]);
+      ctx.beginPath(); h.corners.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath(); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.font = `${11 * dpr}px sans-serif`; ctx.fillStyle = 'rgba(40,40,40,.9)'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+      ctx.fillText('固定中', h.top[0], h.top[1] - 3 * dpr);
+      describe(); return;
+    }
     ctx.strokeStyle = '#f29a00'; ctx.lineWidth = 1.5 * dpr;
     ctx.beginPath(); h.corners.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath(); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(...h.top); ctx.lineTo(...h.rot); ctx.stroke();
@@ -98,7 +111,7 @@ export function buildShapeCanvas(item, api) {
     const p = toCanvas(ev);
     const sh = selectedShape(item);
     let mode = null, index = -1;
-    if (sh) {
+    if (sh && !sh.locked) {
       const f = shapeFrame(sh, item, padMm, padMm, S), h = handles(sh, f);
       const vi = h.verts.findIndex(v => near(v, p, HANDLE * 1.2));
       const ci = h.corners.findIndex(c => near(c, p, HANDLE * 1.2));
@@ -107,9 +120,9 @@ export function buildShapeCanvas(item, api) {
       else if (ci >= 0) { mode = 'resize'; index = ci; }
     }
     if (!mode) {
-      // 手前の図形から当たり判定
+      // 手前の図形から当たり判定（固定した図形と隠した図形は素通りする）
       const hit = [...item.shapes].reverse().find(s => {
-        if (s.hidden) return false;
+        if (s.hidden || s.locked) return false;
         ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
         shapePath(ctx, s, item, padMm, padMm, S);
         ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -118,7 +131,10 @@ export function buildShapeCanvas(item, api) {
         return inside;
       });
       if (!hit) { draw(); return; }
+      const already = sh && hit.id === sh.id;
       selectShape(item, hit.id);
+      // タッチで、まだ選んでいなかった図形は選ぶだけ（動かすのは次のドラッグから）
+      if (ev.pointerType === 'touch' && !already) { draw(); api.onSelect?.(); return; }
       mode = 'move';
     }
     const cur = selectedShape(item);
@@ -167,7 +183,7 @@ export function buildShapeCanvas(item, api) {
 
   cv.addEventListener('keydown', ev => {
     const sh = selectedShape(item);
-    if (!sh) return;
+    if (!sh || sh.locked) return;
     const step = ev.shiftKey ? 1 : 0.1;   // mm
     const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
     if (dir) {

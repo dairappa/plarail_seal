@@ -724,7 +724,17 @@ function drawDrawingItem(ctx, item, x, y, s) {
     const f = shapeFrame(sh, item, x, y, s);
     ctx.save();
     ctx.translate(f.cx, f.cy); ctx.rotate(f.rot);
-    paintStyled(ctx, () => shapeLocalPath(ctx, sh, f.w, f.h), sh.style || 'flat', sh.color || '#000000', 0, 0, f.w, f.h, sh.dots);
+    if (sh.kind === 'image') {
+      // 画像: 枠いっぱいに描く（角の丸みで切り抜く）。読み込み前は枠だけ
+      const img = sh.src ? getEditedImage(sh) : null;
+      ctx.save();
+      shapeLocalPath(ctx, sh, f.w, f.h); ctx.clip();
+      if (img) { ctx.imageSmoothingQuality = 'high'; ctx.drawImage(img, -f.w / 2, -f.h / 2, f.w, f.h); }
+      else { ctx.fillStyle = 'rgba(0,0,0,.08)'; ctx.fillRect(-f.w / 2, -f.h / 2, f.w, f.h); }
+      ctx.restore();
+    } else {
+      paintStyled(ctx, () => shapeLocalPath(ctx, sh, f.w, f.h), sh.style || 'flat', sh.color || '#000000', 0, 0, f.w, f.h, sh.dots);
+    }
     const sw = (sh.stroke || 0) * s;
     if (sw > 0) {
       // 縁は輪郭の内側にだけ描く

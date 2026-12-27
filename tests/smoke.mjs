@@ -403,6 +403,31 @@ c('図形シール: 左右ペアは 1 組で 2 枚、鏡写しの 2 枚目は黄
 c('図形シール: 頂点を枠の外へ動かしても、整え直すと見た目は変わらず頂点は枠の中', shp2.normMove < 0.01 && shp2.normInside, `ずれ ${shp2.normMove.toFixed(4)} mm`);
 c('このシールだけ画像で保存: 6×4.2 mm を 600 dpi で 142×99 px', shp2.itemSize.join('x') === '142x99', shp2.itemSize.join('x'));
 
+// 図形シールの画像: 枠いっぱいに描かれ、背景を透明にすると下の図形の色が見える
+const imgShape = await page.evaluate(async () => {
+  const app = window.__app, p = app.project, saved = JSON.stringify(p);
+  const { makeItem, makeShape } = await import('./js/model.js');
+  const c = document.createElement('canvas'); c.width = 80; c.height = 40;
+  const x = c.getContext('2d'); x.fillStyle = '#ffffff'; x.fillRect(0, 0, 80, 40); x.fillStyle = '#ff0000'; x.fillRect(20, 10, 40, 20);
+  const src = c.toDataURL('image/png');
+  const it = makeItem('drawing', { w: 8, h: 4, shapes: [makeShape('rect', { w: 1, h: 1, color: '#0000ff', radius: 0 }), makeShape('image', { src, w: 1, h: 1 })] });
+  p.items = [it]; p.marks = 'none'; p.ruler = false; p.scaleK = 100; p.dpi = 300; p.colorCorr.enabled = false; app.update(); app.flush();
+  await new Promise(r => setTimeout(r, 300));
+  const S = 300 / 25.4;
+  const pick = () => { const l = app.layout(), q = l.placed[0], ctx = app.exportCanvas().getContext('2d');
+    const at = (mx, my) => [...ctx.getImageData(Math.round((q.x + mx) * S), Math.round((q.y + my) * S), 1, 1).data].slice(0, 3);
+    return { center: at(4, 2), corner: at(0.3, 0.3) }; };
+  const before = pick();
+  it.shapes[1].edits = { removeBg: { enabled: true, color: '#ffffff', tolerance: 12, mode: 'edge', feather: 0 }, recolors: [], mono: { enabled: false, color: '#fff' }, trim: false };
+  app.update(); app.flush();
+  const after = pick();
+  app.project = JSON.parse(saved);
+  return { before, after };
+});
+c('図形シールの画像: 枠いっぱいに描かれ、背景を透明にすると下の図形（青）が見える',
+  imgShape.before.center[0] > 230 && imgShape.before.center[1] < 30 && imgShape.before.corner.every(v => v > 240)
+  && imgShape.after.center[0] > 230 && imgShape.after.corner[2] > 230 && imgShape.after.corner[0] < 30, JSON.stringify(imgShape));
+
 // localStorage 保存 → 再読み込みで復元
 await page.waitForTimeout(500);
 await page.reload();

@@ -157,7 +157,7 @@ function regular(n) {
     return [Math.round(Math.cos(a) * 0.5 * 1000) / 1000, Math.round(Math.sin(a) * 0.5 * 1000) / 1000];
   });
 }
-export const SHAPE_KINDS = { rect: '四角', ellipse: '丸・楕円', polygon: '多角形' };
+export const SHAPE_KINDS = { rect: '四角', ellipse: '丸・楕円', polygon: '多角形', image: '画像' };
 
 /** 新しい図形。kind は rect / ellipse / polygon（polygon は型紙の名前も指定できる） */
 export function makeShape(kind = 'rect', o = {}) {
@@ -165,6 +165,8 @@ export function makeShape(kind = 'rect', o = {}) {
     rect: { kind: 'rect', w: 0.6, h: 0.5, color: '#2a2b30', style: 'flat', radius: 15 },
     ellipse: { kind: 'ellipse', w: 0.3, h: 0.45, color: LAMP_COLORS.head, style: 'glow', radius: 0 },
     polygon: { kind: 'polygon', w: 0.5, h: 0.6, color: '#2a2b30', style: 'flat', radius: 10, points: POLYGON_PRESETS.triangle.points },
+    // 画像: src は読み込み時に縮小した dataURL。edits は画像の簡易編集（背景の透明化など、imageedit.js）
+    image: { kind: 'image', w: 0.6, h: 0.6, color: '#000000', style: 'flat', radius: 0, src: '', edits: null },
   }[kind] || {};
   const sh = { x: 0.5, y: 0.5, rotate: 0, stroke: 0, strokeColor: '#c0c0c0', dots: 3, hidden: false, ...base, ...o };
   sh.points = (sh.points || []).map(p => p.slice());
