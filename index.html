@@ -14,6 +14,8 @@
 <header class="topbar">
   <h1>プラレール シールメーカー</h1>
   <div class="topbar-actions">
+    <button id="btn-undo" class="btn ghost" aria-keyshortcuts="Control+Z Meta+Z" title="元に戻す（Ctrl+Z）" disabled>元に戻す</button>
+    <button id="btn-redo" class="btn ghost" aria-keyshortcuts="Control+Shift+Z Control+Y Meta+Shift+Z" title="やり直す（Ctrl+Shift+Z）" disabled>やり直す</button>
     <button id="btn-new" class="btn ghost" title="すべての設定を初期状態に戻します">新規</button>
     <button id="btn-load" class="btn ghost">読み込み</button>
     <input type="file" id="file-project" accept="application/json" hidden aria-label="プロジェクトファイル">
@@ -208,6 +210,7 @@
     <ul>
       <li>シールの寸法はキット側の窓や凹みを実測して入力してください。塗り足しを 0.3 mm ほど付けておくと、切り抜きが少しずれても白いフチが出ません。</li>
       <li>LED 表示は「LED ドット」をオンにすると点灯風の見た目になります。小さなシールでは無効の方が読みやすいこともあります。</li>
+      <li>操作を間違えたら、ヘッダーの「元に戻す」か Ctrl+Z（Mac は ⌘Z）で戻せます。やり直しは Ctrl+Shift+Z です。文字を入力している欄の中では、ブラウザ本来の文字の取り消しになります。</li>
       <li>プロジェクトはブラウザに自動保存されます。別の端末に持ち運ぶときは「プロジェクト保存」で JSON を書き出してください。</li>
     </ul>
     <form method="dialog"><button class="btn primary">閉じる</button></form>

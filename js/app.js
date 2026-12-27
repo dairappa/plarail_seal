@@ -1,5 +1,5 @@
 // UI とアプリ状態
-import { PAPERS, FONTS, LED_SWATCHES, PRESETS, defaultProject, makeItem, itemLabel, paperById, defaultScaleK, scaleKFor, calibKey, usableArea, signIsBlank, fillOf, makeBand, makeLamp, makeLampRow, LAMP_COLORS, sheetCount, PRESET_CATEGORIES, makeShape, POLYGON_PRESETS, SHAPE_KINDS } from './model.js';
+import { PAPERS, FONTS, LED_SWATCHES, PRESETS, defaultProject, normalizeProject, makeItem, itemLabel, paperById, defaultScaleK, scaleKFor, calibKey, usableArea, signIsBlank, fillOf, makeBand, makeLamp, makeLampRow, LAMP_COLORS, sheetCount, PRESET_CATEGORIES, makeShape, POLYGON_PRESETS, SHAPE_KINDS } from './model.js';
 import { buildShapeCanvas, selectedShape, selectShape, normalizePolygon } from './drawingui.js';
 import { layoutSheet, rulerLength } from './layout.js';
 import { renderSheet, renderItemThumb, fontsInUse, setImageLoadedCallback, getImage, getEditedImage } from './render.js';
@@ -111,6 +111,17 @@ function init() {
     catch (e) { toast('コピーできませんでした。「プロジェクト保存」をお使いください'); }
   });
   $('btn-help').addEventListener('click', () => $('help').showModal());
+  $('btn-undo').addEventListener('click', () => restoreHistory(-1));
+  $('btn-redo').addEventListener('click', () => restoreHistory(1));
+  document.addEventListener('keydown', e => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k !== 'z' && k !== 'y') return;
+    if (isTextEditing(document.activeElement)) return;            // 文字入力中はブラウザに任せる
+    if (document.querySelector('dialog[open]')) return;            // ダイアログの操作中は戻さない
+    e.preventDefault();
+    restoreHistory(k === 'y' || e.shiftKey ? 1 : -1);
+  });
 
   $('zoom-in').addEventListener('click', () => { zoom = Math.min(8, zoom * 1.25); update(); });
   $('zoom-out').addEventListener('click', () => { zoom = Math.max(0.25, zoom / 1.25); update(); });
@@ -169,6 +180,7 @@ function init() {
     ensureFonts,
     update,
     flush,
+    history,
   };
 }
 
@@ -204,6 +216,47 @@ async function ensureFonts() {
 // ------------------------------------------------------------------ 更新
 // 再描画は次のタスクまで遅らせる。change イベント（Tab で離れた瞬間）に同期でフォームを
 // 作り直すと、ブラウザが移そうとしていた次の要素ごと消えてフォーカスが失われるため。
+// 元に戻す / やり直す: 変更が確定するたびに、プロジェクト全体を JSON で積む
+const history = { stack: [], index: -1, restoring: false };
+const HIST_MAX = 100;            // 回数の上限
+const HIST_BYTES = 40e6;         // 合計の大きさの上限（画像を多く使うプロジェクト向け）
+
+function recordHistory() {
+  const snap = JSON.stringify(project);
+  if (history.stack[history.index] === snap) return;
+  history.stack.splice(history.index + 1);           // やり直しの分は捨てる
+  history.stack.push(snap);
+  history.index = history.stack.length - 1;
+  let bytes = history.stack.reduce((a, x) => a + x.length, 0);
+  while (history.stack.length > 2 && (history.stack.length > HIST_MAX || bytes > HIST_BYTES)) {
+    bytes -= history.stack.shift().length; history.index--;
+  }
+}
+
+function syncHistoryButtons() {
+  $('btn-undo').disabled = history.index <= 0;
+  $('btn-redo').disabled = history.index >= history.stack.length - 1;
+}
+
+function restoreHistory(step) {
+  const i = history.index + step;
+  if (i < 0 || i >= history.stack.length) return false;
+  history.index = i;
+  project = normalizeProject(JSON.parse(history.stack[i]));
+  if (!project.items.some(it => it.id === selectedId)) selectedId = project.items[0]?.id || null;
+  history.restoring = true;
+  update();
+  toast(step < 0 ? '元に戻しました' : 'やり直しました');
+  return true;
+}
+
+/** 文字を入力している欄（ブラウザ本来の Ctrl+Z に任せる） */
+function isTextEditing(el) {
+  if (!el) return false;
+  if (el.tagName === 'TEXTAREA' || el.isContentEditable) return true;
+  return el.tagName === 'INPUT' && ['text', 'number', 'search', 'url', 'email'].includes(el.type);
+}
+
 // 図形シール: 図形ごとに、編集中の頂点の番号
 const vertexSel = new Map();
 
@@ -227,9 +280,14 @@ function flush() {
 
 function renderAll() {
   const active = document.activeElement;
-  const key = focusRequest || active?.dataset?.key || (active?.id ? '#' + active.id : null);
+  let key = focusRequest || active?.dataset?.key || (active?.id ? '#' + active.id : null);
   const selectAll = !focusRequest && active && (active.tagName === 'INPUT' && ['text', 'number'].includes(active.type) || active.tagName === 'TEXTAREA');
   focusRequest = null;
+  if (history.restoring) history.restoring = false; else recordHistory();
+  syncHistoryButtons();
+  // 押したボタンが押せなくなった（最初・最後まで戻った）ときは、もう一方へフォーカスを移す
+  if (key === '#btn-undo' && $('btn-undo').disabled && !$('btn-redo').disabled) key = '#btn-redo';
+  else if (key === '#btn-redo' && $('btn-redo').disabled && !$('btn-undo').disabled) key = '#btn-undo';
   syncSheetForm();
   renderList();
   renderEditor();

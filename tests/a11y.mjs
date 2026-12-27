@@ -15,6 +15,10 @@ const focused = () => page.evaluate(() => {
 const firstItemId = await page.evaluate(() => window.__app.project.items[0].id);
 const key = (section, label) => `${firstItemId}:${section}:${label}`;
 
+// ---------------------------------------------------------------- 0. 元に戻す（起動直後は押せない）
+const undoInit = await page.evaluate(() => [document.getElementById('btn-undo').disabled, document.getElementById('btn-redo').disabled]);
+c('起動直後は「元に戻す」「やり直す」とも押せない（Tab 順にも入らない）', undoInit[0] && undoInit[1], JSON.stringify(undoInit));
+
 // ---------------------------------------------------------------- 1. アクセシブルネーム
 const unnamed = await page.evaluate(() => {
   const visible = el => el.getClientRects().length > 0;
@@ -143,6 +147,44 @@ c('使い方ダイアログが開く', await page.evaluate(() => document.getEle
 await page.keyboard.press('Escape');
 await page.waitForTimeout(50);
 c('Escape で閉じ、フォーカスが「使い方」ボタンに戻る', (await focused()) === '#btn-help' && !(await page.evaluate(() => document.getElementById('help').open)));
+
+// ---------------------------------------------------------------- 7b. 元に戻す / やり直す
+const selW = () => page.evaluate(() => { const a = window.__app.project; const id = document.querySelector('#item-list [aria-selected=true]').dataset.key.slice(5); return a.items.find(i => i.id === id).w; });
+const wKey = await page.evaluate(() => { const id = document.querySelector('#item-list [aria-selected=true]').dataset.key.slice(5); return `${id}::幅 mm`; });
+const w0 = await selW();
+await page.focus(`[data-key="${wKey}"]`);
+await page.keyboard.press('Control+A'); await page.keyboard.type('12.3'); await page.keyboard.press('Tab');
+await page.waitForTimeout(100);
+const w1 = await selW();
+await page.click('#btn-undo');
+await page.waitForTimeout(100);
+const w2 = await selW();
+const focusAfterUndo = await focused();
+await page.click('#btn-redo');
+await page.waitForTimeout(100);
+const w3 = await selW();
+const focusAfterRedo = await focused();
+c('「元に戻す」で幅の変更が戻り、「やり直す」で再び変わる。フォーカスはボタンに残る', w1 === 12.3 && w2 === w0 && w3 === 12.3 && focusAfterUndo === '#btn-undo', JSON.stringify({ w0, w1, w2, w3, focusAfterUndo }));
+c('最後までやり直して「やり直す」が押せなくなると、フォーカスは「元に戻す」に移る', focusAfterRedo === '#btn-undo', focusAfterRedo);
+// ショートカット（文字入力欄以外にフォーカスがあるとき）
+await page.focus('#item-list [aria-selected=true]');
+await page.keyboard.press('Control+z');
+await page.waitForTimeout(100);
+const w4 = await selW();
+await page.keyboard.press('Control+Shift+Z');
+await page.waitForTimeout(100);
+const w5 = await selW();
+c('Ctrl+Z で戻り、Ctrl+Shift+Z でやり直す', w4 === w0 && w5 === 12.3, JSON.stringify({ w4, w5 }));
+// 文字入力中の Ctrl+Z はブラウザに任せる（プロジェクトの履歴は動かない）
+const idx0 = await page.evaluate(() => window.__app.history.index);
+await page.focus(`[data-key="${wKey}"]`);
+await page.keyboard.press('Control+z');
+await page.waitForTimeout(100);
+const idx1 = await page.evaluate(() => window.__app.history.index);
+c('文字や数値の欄にフォーカスがあるときの Ctrl+Z は横取りしない', idx0 === idx1 && (await selW()) === 12.3, `${idx0} → ${idx1}`);
+await page.focus('#item-list [aria-selected=true]');
+await page.keyboard.press('Control+z');
+await page.waitForTimeout(100);
 
 // ---------------------------------------------------------------- 8. 画像の編集（キーボードとスポイト）
 const pngB64 = await page.evaluate(() => {
@@ -294,6 +336,12 @@ await page.mouse.move(dcx, dcy); await page.mouse.down(); await page.mouse.move(
 await page.waitForTimeout(150);
 const dragged = await shapeState();
 c('マウス: 図形をドラッグすると、動かした分だけ移動する', Math.abs((dragged[dSel].x - dAfter[dSel].x) * W * dcss - 30) < 2, `${((dragged[dSel].x - dAfter[dSel].x) * W * dcss).toFixed(1)} px`);
+await page.click('#btn-undo');
+await page.waitForTimeout(100);
+const undone = await shapeState();
+c('ドラッグ 1 回分を「元に戻す」1 回で戻せる', Math.abs(undone[dSel].x - dAfter[dSel].x) < 1e-9, `${undone[dSel].x} / ${dAfter[dSel].x}`);
+await page.click('#btn-redo');
+await page.waitForTimeout(100);
 // 三角を追加し、一覧から選び、頂点を数値で動かして頂点を追加する
 await page.click(`[data-key="${dId}:図形の編集:＋ 三角"]`);
 await page.waitForTimeout(100);

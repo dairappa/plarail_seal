@@ -36,6 +36,7 @@ p { margin: 6px 0; }
 .topbar-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .topbar .btn.ghost { color: #f4f2ee; border-color: #4a4d53; }
 .topbar .btn.ghost:hover { background: var(--housing-2); }
+.topbar .btn.ghost:disabled { opacity: .4; cursor: default; background: transparent; }
 
 .layout {
   flex: 1; display: grid; grid-template-columns: 400px 1fr; min-height: 0;
