@@ -173,6 +173,8 @@ export function drawItem(ctx, item, x, y, s, project) {
     drawImageItem(ctx, item, x, y, s, b);
   } else if (item.type === 'lamp') {
     drawLampItem(ctx, item, x, y, s);
+  } else if (item.type === 'drawing') {
+    drawDrawingItem(ctx, item, x, y, s);
   }
   ctx.restore();
 }
@@ -613,49 +615,56 @@ function drawLamp(ctx, row, L) {
   }
   const w = L.w - 2 * ringW, h = L.h - 2 * ringW;
   if (w <= 0 || h <= 0) return;
-  const path = () => lampPath(ctx, shape, L.cx, L.cy, w, h, row.radius);
-  const style = row.style || 'glow';
+  paintStyled(ctx, () => lampPath(ctx, shape, L.cx, L.cy, w, h, row.radius), row.style || 'glow', L.color, L.cx, L.cy, w, h, row.dots);
+}
+
+/**
+ * 輪郭（path が作る）を見た目つきで塗る。ランプと図形で共通。
+ * style: flat ベタ塗り / glow 光って見える / lens レンズ風 / off 消灯 / dots LED の粒
+ * cx, cy, w, h は輪郭を囲む枠（px）。グラデーションと映り込みの位置に使う
+ */
+export function paintStyled(ctx, path, style, color, cx, cy, w, h, dots = 3) {
   path();
   if (style === 'glow') {
-    // 中心が明るく、縁に向かって色が濃くなる。細長いランプ（ライン）は短い辺の方向にだけ付け、白く飛ばしすぎない
+    // 中心が明るく、縁に向かって色が濃くなる。細長い形（ライン）は短い辺の方向にだけ付け、白く飛ばしすぎない
     let g;
     if (w > h * 2 || h > w * 2) {
       const horiz = w > h;
-      g = horiz ? ctx.createLinearGradient(L.cx, L.cy - h / 2, L.cx, L.cy + h / 2) : ctx.createLinearGradient(L.cx - w / 2, L.cy, L.cx + w / 2, L.cy);
-      g.addColorStop(0, mix(L.color, '#000000', 0.15));
-      g.addColorStop(0.5, mix(L.color, '#ffffff', 0.35));
-      g.addColorStop(1, mix(L.color, '#000000', 0.15));
+      g = horiz ? ctx.createLinearGradient(cx, cy - h / 2, cx, cy + h / 2) : ctx.createLinearGradient(cx - w / 2, cy, cx + w / 2, cy);
+      g.addColorStop(0, mix(color, '#000000', 0.15));
+      g.addColorStop(0.5, mix(color, '#ffffff', 0.35));
+      g.addColorStop(1, mix(color, '#000000', 0.15));
     } else {
       const R = Math.max(w, h) / 2;
-      g = ctx.createRadialGradient(L.cx, L.cy, 0, L.cx, L.cy, R);
-      g.addColorStop(0, mix(L.color, '#ffffff', 0.55));
-      g.addColorStop(0.55, L.color);
-      g.addColorStop(1, mix(L.color, '#000000', 0.18));
+      g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
+      g.addColorStop(0, mix(color, '#ffffff', 0.55));
+      g.addColorStop(0.55, color);
+      g.addColorStop(1, mix(color, '#000000', 0.18));
     }
     ctx.fillStyle = g; ctx.fill();
   } else if (style === 'off') {
     // 消灯: 暗い色に、上から下へ少しだけ明るさの差をつける
-    const g = ctx.createLinearGradient(L.cx, L.cy - h / 2, L.cx, L.cy + h / 2);
-    g.addColorStop(0, mix(L.color, '#000000', 0.38));
-    g.addColorStop(1, mix(L.color, '#000000', 0.62));
+    const g = ctx.createLinearGradient(cx, cy - h / 2, cx, cy + h / 2);
+    g.addColorStop(0, mix(color, '#000000', 0.38));
+    g.addColorStop(1, mix(color, '#000000', 0.62));
     ctx.fillStyle = g; ctx.fill();
   } else if (style === 'dots') {
     // LED の粒: 暗い地に、光る粒を格子状に並べる
-    ctx.fillStyle = mix(L.color, '#000000', 0.72); ctx.fill();
+    ctx.fillStyle = mix(color, '#000000', 0.72); ctx.fill();
     ctx.save(); path(); ctx.clip();
-    const nShort = Math.max(1, Math.min(12, Math.round(row.dots || 3)));
+    const nShort = Math.max(1, Math.min(12, Math.round(dots || 3)));
     const pitch = Math.min(w, h) / nShort;
     const nx = Math.max(1, Math.round(w / pitch)), ny = Math.max(1, Math.round(h / pitch));
     const px = w / nx, py = h / ny, r = Math.min(px, py) * 0.38;
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-      const dx = L.cx - w / 2 + (i + 0.5) * px, dy = L.cy - h / 2 + (j + 0.5) * py;
+      const dx = cx - w / 2 + (i + 0.5) * px, dy = cy - h / 2 + (j + 0.5) * py;
       const g = ctx.createRadialGradient(dx, dy, 0, dx, dy, r);
-      g.addColorStop(0, mix(L.color, '#ffffff', 0.7)); g.addColorStop(1, L.color);
+      g.addColorStop(0, mix(color, '#ffffff', 0.7)); g.addColorStop(1, color);
       ctx.fillStyle = g; ctx.beginPath(); ctx.arc(dx, dy, r, 0, Math.PI * 2); ctx.fill();
     }
     ctx.restore();
   } else {
-    ctx.fillStyle = L.color; ctx.fill();
+    ctx.fillStyle = color; ctx.fill();
   }
   if (style === 'lens' || style === 'off') {
     // レンズの映り込み（左上の小さなハイライト）と輪郭
@@ -663,14 +672,70 @@ function drawLamp(ctx, row, L) {
     path(); ctx.clip();
     ctx.fillStyle = style === 'off' ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.75)';
     ctx.beginPath();
-    if (w > h * 2) ctx.ellipse(L.cx - w * 0.08, L.cy - h * 0.24, w * 0.32, Math.max(h * 0.1, 0.5), 0, 0, Math.PI * 2);        // 横長: 上側に沿った細い光
-    else if (h > w * 2) ctx.ellipse(L.cx - w * 0.24, L.cy - h * 0.08, Math.max(w * 0.1, 0.5), h * 0.32, 0, 0, Math.PI * 2);  // 縦長: 左側に沿って
-    else ctx.ellipse(L.cx - w * 0.18, L.cy - h * 0.2, Math.max(w * 0.16, 0.5), Math.max(h * 0.11, 0.5), -0.5, 0, Math.PI * 2);
+    if (w > h * 2) ctx.ellipse(cx - w * 0.08, cy - h * 0.24, w * 0.32, Math.max(h * 0.1, 0.5), 0, 0, Math.PI * 2);        // 横長: 上側に沿った細い光
+    else if (h > w * 2) ctx.ellipse(cx - w * 0.24, cy - h * 0.08, Math.max(w * 0.1, 0.5), h * 0.32, 0, 0, Math.PI * 2);  // 縦長: 左側に沿って
+    else ctx.ellipse(cx - w * 0.18, cy - h * 0.2, Math.max(w * 0.16, 0.5), Math.max(h * 0.11, 0.5), -0.5, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = mix(L.color, '#000000', style === 'off' ? 0.7 : 0.3); ctx.lineWidth = Math.max(0.5, Math.min(w, h) * 0.06);
+    ctx.strokeStyle = mix(color, '#000000', style === 'off' ? 0.7 : 0.3); ctx.lineWidth = Math.max(0.5, Math.min(w, h) * 0.06);
     path(); ctx.stroke();
     ctx.restore();
   }
+}
+
+// ---------------------------------------------------------------- 図形を組み合わせる
+
+/**
+ * 図形の位置と大きさ（px）。図形はシールに対する割合（x, y は中心、w, h は大きさ）で持つので、
+ * シールの寸法を変えると一緒に伸び縮みする
+ */
+export function shapeFrame(shape, item, x, y, s) {
+  return {
+    cx: (x + shape.x * item.w) * s, cy: (y + shape.y * item.h) * s,
+    w: Math.max(0.01, shape.w * item.w) * s, h: Math.max(0.01, shape.h * item.h) * s,
+    rot: (shape.rotate || 0) * Math.PI / 180,
+  };
+}
+
+/** 図形の輪郭を作る。座標は図形の中心を原点とし、回転は呼び出し側で済ませておく（px） */
+export function shapeLocalPath(ctx, shape, w, h) {
+  const r = Math.min(w, h) * Math.min(50, Math.max(0, shape.radius || 0)) / 100;
+  if (shape.kind === 'ellipse') {
+    ctx.beginPath(); ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, Math.PI * 2);
+  } else if (shape.kind === 'polygon' && Array.isArray(shape.points) && shape.points.length >= 3) {
+    roundedPoly(ctx, shape.points.map(([u, v]) => [u * w, v * h]), r);
+  } else {
+    roundRect(ctx, -w / 2, -h / 2, w, h, r);
+  }
+}
+
+/** 図形 1 つを、変換を付けた状態で path を作る（当たり判定にも使う） */
+export function shapePath(ctx, shape, item, x, y, s) {
+  const f = shapeFrame(shape, item, x, y, s);
+  ctx.translate(f.cx, f.cy); ctx.rotate(f.rot);
+  shapeLocalPath(ctx, shape, f.w, f.h);
+  return f;
+}
+
+function drawDrawingItem(ctx, item, x, y, s) {
+  ctx.save();
+  ctx.beginPath(); ctx.rect(x * s, y * s, item.w * s, item.h * s); ctx.clip();
+  for (const sh of item.shapes || []) {
+    if (sh.hidden) continue;
+    const f = shapeFrame(sh, item, x, y, s);
+    ctx.save();
+    ctx.translate(f.cx, f.cy); ctx.rotate(f.rot);
+    paintStyled(ctx, () => shapeLocalPath(ctx, sh, f.w, f.h), sh.style || 'flat', sh.color || '#000000', 0, 0, f.w, f.h, sh.dots);
+    const sw = (sh.stroke || 0) * s;
+    if (sw > 0) {
+      // 縁は輪郭の内側にだけ描く
+      ctx.save();
+      shapeLocalPath(ctx, sh, f.w, f.h); ctx.clip();
+      shapeLocalPath(ctx, sh, f.w, f.h); ctx.lineWidth = sw * 2; ctx.strokeStyle = sh.strokeColor || '#000000'; ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+  ctx.restore();
 }
 
 function drawImageItem(ctx, item, x, y, s, bleed) {

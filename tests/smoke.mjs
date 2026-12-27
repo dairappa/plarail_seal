@@ -320,7 +320,7 @@ const cats = await page.evaluate(async () => {
   return { total: PRESETS.length, lamp: PRESETS.filter(p => p.id.startsWith('lamp-')).length, uncategorized: PRESETS.filter(p => !ids.has(p.category)).map(p => p.id),
     shown: document.querySelectorAll('#preset-list .preset-card').length, sections: document.querySelectorAll('#preset-list .preset-cat').length };
 });
-c('すべてのプリセットにカテゴリがあり、選択画面に全部並ぶ', cats.uncategorized.length === 0 && cats.shown === cats.total && cats.sections === 6 && cats.lamp >= 17, JSON.stringify(cats));
+c('すべてのプリセットにカテゴリがあり、選択画面に全部並ぶ', cats.uncategorized.length === 0 && cats.shown === cats.total && cats.sections === 7 && cats.lamp >= 17, JSON.stringify(cats));
 
 // 段・見た目: 「2 灯の下に尾灯ライン」（上段に白と黄、下段に赤いライン）、LED の粒、消灯
 const rows = await page.evaluate(async () => {
@@ -369,6 +369,39 @@ const shp = await page.evaluate(async () => {
 c('台形: 上の角は背景、下の角と上辺の中央はケース', shp.trapTopLeft === 'white' && shp.trapBottomLeft === 'dark' && shp.trapTopMid === 'dark', JSON.stringify(shp));
 c('平行四辺形: 右に傾く（左上と右下は背景、右上と左下はケース）', shp.paraTopLeft === 'white' && shp.paraBottomRight === 'white' && shp.paraTopRight === 'dark' && shp.paraBottomLeft === 'dark', JSON.stringify(shp));
 c('回転: 30° 回してもシールの 4 隅からはみ出さず、中央はケース', shp.rotCorners.every(v => v === 'white') && shp.rotCenter === 'dark', JSON.stringify(shp));
+
+// 図形を組み合わせるシール: 画像の例を再現したプリセットの色の位置、左右ペア、頂点の整え直し、1 枚だけの画像
+const shp2 = await page.evaluate(async () => {
+  const app = window.__app, p = app.project, saved = JSON.stringify(p);
+  const { makeItem, makeShape, PRESETS } = await import('./js/model.js');
+  const { normalizePolygon } = await import('./js/drawingui.js');
+  const ex = await import('./js/export.js');
+  const it = makeItem('drawing', PRESETS.find(x => x.id === 'shape-triangle-light').item);
+  p.items = [it]; p.marks = 'none'; p.ruler = false; p.scaleK = 100; p.dpi = 600; p.colorCorr.enabled = false; app.update(); app.flush();
+  const l = app.layout(), S = 600 / 25.4, ctx = app.exportCanvas().getContext('2d');
+  const at = (q, fx, fy) => [...ctx.getImageData(Math.round((q.x + q.w * fx) * S), Math.round((q.y + q.h * fy) * S), 1, 1).data].slice(0, 3);
+  const [a, b] = l.placed;
+  const res = { placed: l.placed.length, mirrored: l.placed.filter(q => q.mirror).length,
+    yellow: at(a, 0.27, 0.66), white: at(a, 0.6, 0.6), tail: at(a, 0.76, 0.33), housing: at(a, 0.45, 0.88), outside: at(a, 0.05, 0.08),
+    mirrorYellow: at(b, 0.73, 0.66) };
+  // 頂点を枠の外へ動かしても、整え直したあと見た目の位置は変わらず、頂点は枠の中（±0.5）に収まる
+  const sh = makeShape('polygon', { x: 0.5, y: 0.5, w: 0.4, h: 0.4, rotate: 30 });
+  const abs = s => { const a2 = s.rotate * Math.PI / 180; return s.points.map(([u, v]) => { const lx = u * s.w * it.w, ly = v * s.h * it.h;
+    return [s.x * it.w + lx * Math.cos(a2) - ly * Math.sin(a2), s.y * it.h + lx * Math.sin(a2) + ly * Math.cos(a2)]; }); };
+  sh.points[1] = [0.9, 0.7];
+  const before = abs(sh); normalizePolygon(it, sh); const after = abs(sh);
+  res.normMove = Math.max(...before.map((q, i) => Math.hypot(q[0] - after[i][0], q[1] - after[i][1])));
+  res.normInside = sh.points.every(([u, v]) => Math.abs(u) <= 0.5001 && Math.abs(v) <= 0.5001);
+  const ic = ex.itemCanvas(it, p, 600);
+  res.itemSize = [ic.width, ic.height];
+  app.project = JSON.parse(saved);
+  return res;
+});
+const yel = c => c[0] > 200 && c[1] > 170 && c[2] < c[1] - 50, blu = c => c[2] > 200 && c[1] > 200 && c[0] < c[2], dk = c => c.every(v => v < 60);
+c('図形シール: 黄色の丸・水色の丸・暗い赤の尾灯・黒いケースが決まった位置にあり、ケースの外は背景', yel(shp2.yellow) && blu(shp2.white) && shp2.tail[0] > shp2.tail[1] + 15 && shp2.tail[0] < 140 && dk(shp2.housing) && shp2.outside.every(v => v > 240), JSON.stringify(shp2));
+c('図形シール: 左右ペアは 1 組で 2 枚、鏡写しの 2 枚目は黄色が右側', shp2.placed === 2 && shp2.mirrored === 1 && yel(shp2.mirrorYellow), JSON.stringify(shp2));
+c('図形シール: 頂点を枠の外へ動かしても、整え直すと見た目は変わらず頂点は枠の中', shp2.normMove < 0.01 && shp2.normInside, `ずれ ${shp2.normMove.toFixed(4)} mm`);
+c('このシールだけ画像で保存: 6×4.2 mm を 600 dpi で 142×99 px', shp2.itemSize.join('x') === '142x99', shp2.itemSize.join('x'));
 
 // localStorage 保存 → 再読み込みで復元
 await page.waitForTimeout(500);

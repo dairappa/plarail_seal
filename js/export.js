@@ -1,5 +1,5 @@
 // PNG 書き出し（pHYs で dpi を埋め込み）と印刷
-import { renderSheet } from './render.js';
+import { renderSheet, drawItem } from './render.js';
 import { layoutSheet } from './layout.js';
 import { renderChart, applyProfileToCanvas } from './colorcal.js';
 
@@ -182,4 +182,24 @@ export async function correctImageFile(file, profile, strength = 1) {
 /** 補正した画像の保存名（拡張子を除いた名前 + _color.png） */
 export function correctedFileName(name) {
   return name.replace(/\.[^.]+$/, '') + '_color.png';
+}
+
+
+/** シール 1 枚だけを画像にする（塗り足し・トンボなし。色補正がオンならかける） */
+export function itemCanvas(item, project, dpi = 600) {
+  const s = dpi / 25.4;
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(item.w * s)); c.height = Math.max(1, Math.round(item.h * s));
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, c.width, c.height);
+  drawItem(ctx, item, 0, 0, s, { bleed: 0 });
+  if (colorCorrectionActive(project)) applyProfileToCanvas(c, project.colorCorr.profile, (project.colorCorr.strength ?? 100) / 100);
+  return c;
+}
+
+export async function saveItemImage(item, project, dpi = 600) {
+  const c = itemCanvas(item, project, dpi);
+  const base = (item.name || item.type).replace(/[\\/:*?"<>|\s]+/g, '_');
+  await savePNG(c, dpi, `${base}_${dpi}dpi${colorCorrectionActive(project) ? '_color' : ''}.png`);
+  return c;
 }

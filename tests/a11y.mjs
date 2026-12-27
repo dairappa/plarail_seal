@@ -260,6 +260,62 @@ const unnamedLamp2 = await page.evaluate(() => {
 });
 c('形・傾き・回転の入力にもアクセシブルネームがある', unnamedLamp2.length === 0, unnamedLamp2.join(', '));
 
+// ---------------------------------------------------------------- 8b2. 図形シールの編集
+await page.selectOption('#add-type', 'drawing');
+await page.click('#btn-add');
+await page.waitForTimeout(150);
+const dId = await page.evaluate(() => window.__app.project.items.at(-1).id);
+const ck = `${dId}:図形:キャンバス`;
+let dState = await page.evaluate(([id, k]) => { const cv = document.querySelector(`[data-key="${k}"]`);
+  const nameOf = el => el.getAttribute('aria-label') || (el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`)?.textContent.trim()) || el.closest('label')?.textContent.trim() || (el.textContent || '').trim();
+  return { n: window.__app.project.items.at(-1).shapes.length, role: cv?.getAttribute('role'), label: cv?.getAttribute('aria-label'), tab: cv?.tabIndex,
+    unnamed: [...document.querySelectorAll('#editor input, #editor select, #editor button')].filter(el => el.getClientRects().length > 0 && !nameOf(el)).map(el => el.dataset.key || el.tagName) }; }, [dId, ck]);
+c('図形シールを追加すると、ケースと丸 2 つが入り、キャンバスに操作の説明とキーボードのフォーカスがある', dState.n === 3 && dState.role === 'application' && /矢印キー/.test(dState.label) && dState.tab === 0, JSON.stringify(dState));
+c('図形シールの編集欄の操作要素にアクセシブルネームがある', dState.unnamed.length === 0, dState.unnamed.join(', '));
+const shapeState = () => page.evaluate(id => { const it = window.__app.project.items.find(i => i.id === id); return it.shapes.map(s => ({ id: s.id, x: s.x, y: s.y, w: s.w, h: s.h, rotate: s.rotate, kind: s.kind, n: s.points?.length })); }, dId);
+let dBefore = await shapeState();
+await page.focus(`[data-key="${ck}"]`);
+await page.keyboard.press('ArrowRight');
+await page.keyboard.press('Shift+ArrowDown');
+await page.keyboard.press('Alt+ArrowUp');
+await page.keyboard.press(']');
+await page.waitForTimeout(100);
+let dAfter = await shapeState();
+const dSel = dBefore.length - 1;   // 一番手前の丸が選ばれている
+const W = 6, H = 4;   // 新しい図形シールの寸法
+c('キーボード: → で 0.1 mm、Shift+↓ で 1 mm 動き、Alt+↑ で高くなり、] で 1° 回る。フォーカスはキャンバスに残る',
+  Math.abs((dAfter[dSel].x - dBefore[dSel].x) * W - 0.1) < 1e-6 && Math.abs((dAfter[dSel].y - dBefore[dSel].y) * H - 1) < 1e-6 && dAfter[dSel].h > dBefore[dSel].h && dAfter[dSel].rotate === 1 && (await focused()) === ck,
+  JSON.stringify({ before: dBefore[dSel], after: dAfter[dSel] }));
+// マウスでドラッグして動かす（選ばれている丸の中心から右へ 30 px）
+const cbox = await page.locator(`[data-key="${ck}"]`).boundingBox();
+const dcss = Math.min(330 / W, 250 / H), dpad = 16;
+const dcx = cbox.x + dpad + dAfter[dSel].x * W * dcss, dcy = cbox.y + dpad + dAfter[dSel].y * H * dcss;
+await page.mouse.move(dcx, dcy); await page.mouse.down(); await page.mouse.move(dcx + 15, dcy, { steps: 3 }); await page.mouse.move(dcx + 30, dcy, { steps: 3 }); await page.mouse.up();
+await page.waitForTimeout(150);
+const dragged = await shapeState();
+c('マウス: 図形をドラッグすると、動かした分だけ移動する', Math.abs((dragged[dSel].x - dAfter[dSel].x) * W * dcss - 30) < 2, `${((dragged[dSel].x - dAfter[dSel].x) * W * dcss).toFixed(1)} px`);
+// 三角を追加し、一覧から選び、頂点を数値で動かして頂点を追加する
+await page.click(`[data-key="${dId}:図形の編集:＋ 三角"]`);
+await page.waitForTimeout(100);
+let dTri = (await shapeState()).at(-1);
+c('「＋ 三角」で 3 頂点の多角形が手前に追加され、キャンバスにフォーカスが移る', dTri.kind === 'polygon' && dTri.n === 3 && (await focused()) === ck, JSON.stringify(dTri));
+await page.click(`[data-key="${dId}:多角形の頂点:頂点を追加"]`);
+await page.waitForTimeout(100);
+dTri = (await shapeState()).at(-1);
+{ const f = await focused(); c('「頂点を追加」で 4 頂点になり、フォーカスはボタンに残る', dTri.n === 4 && f === `${dId}:多角形の頂点:頂点を追加`, JSON.stringify(dTri) + ' focus=' + f); }
+await page.focus(`[data-key="${ck}"]`);
+await page.keyboard.press('Delete');
+await page.waitForTimeout(100);
+const afterDel = await shapeState();
+c('キャンバスで Delete を押すと選んでいる図形が消え、フォーカスはキャンバスに残る', afterDel.length === dragged.length && (await focused()) === ck, String(afterDel.length));
+const shapePickKey = `${dId}:図形:${afterDel[0].id}:選ぶ`;
+await page.focus(`[data-key="${shapePickKey}"]`);
+await page.keyboard.press('Enter');
+await page.waitForTimeout(100);
+dState = await page.evaluate(k => ({ pressed: document.querySelector(`[data-key="${k}"]`).getAttribute('aria-pressed'), focus: document.activeElement.dataset.key }), shapePickKey);
+c('一覧の図形を Enter で選ぶと、選択中になりフォーカスが残る', dState.pressed === 'true' && dState.focus === shapePickKey, JSON.stringify(dState));
+c('「このシールだけ画像で保存」ボタンがある', await page.evaluate(id => !!document.querySelector(`[data-key="${id}::画像で保存"]`), dId));
+
 // ---------------------------------------------------------------- 8c. プリセットの選択画面
 await page.focus('#btn-preset');
 await page.keyboard.press('Enter');
@@ -268,7 +324,7 @@ let pd = await page.evaluate(() => ({ open: document.getElementById('preset-dial
   nav: document.querySelectorAll('#preset-nav a').length, unnamed: [...document.querySelectorAll('#preset-list button')].filter(b => !b.textContent.trim()).length,
   headings: [...document.querySelectorAll('#preset-list h3')].map(h => h.textContent) }));
 c('「プリセットから選ぶ」で選択画面が開き、最初のプリセットにフォーカスが移る', pd.open && !!pd.focus, JSON.stringify(pd));
-c('プリセットはカテゴリの見出しごとに並び、カテゴリへ飛ぶリンクと名前がある', pd.nav === 6 && pd.headings.length === 6 && pd.unnamed === 0, pd.headings.join(' / '));
+c('プリセットはカテゴリの見出しごとに並び、カテゴリへ飛ぶリンクと名前がある', pd.nav === 7 && pd.headings.length === 7 && pd.unnamed === 0, pd.headings.join(' / '));
 await page.click('#preset-nav a:nth-child(3)');
 pd = await page.evaluate(() => document.activeElement.closest('section')?.id);
 c('カテゴリのリンクでその最初のプリセットにフォーカスが移る', pd === 'preset-cat-lamp-combo', pd);

@@ -41,7 +41,7 @@ export function layoutSheet(project) {
 
   for (const item of project.items) {
     const copies = Math.max(0, Math.floor(item.copies ?? 1));
-    const pair = item.type === 'lamp' && item.pair === 'mirror';
+    const pair = (item.type === 'lamp' || item.type === 'drawing') && item.pair === 'mirror';
     const count = pair ? copies * 2 : copies;
     const cw = item.w + 2 * pad, ch = item.h + 2 * pad;
     for (let i = 0; i < count; i++) {

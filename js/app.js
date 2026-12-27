@@ -1,9 +1,10 @@
 // UI とアプリ状態
-import { PAPERS, FONTS, LED_SWATCHES, PRESETS, defaultProject, makeItem, itemLabel, paperById, defaultScaleK, scaleKFor, calibKey, usableArea, signIsBlank, fillOf, makeBand, makeLamp, makeLampRow, LAMP_COLORS, sheetCount, PRESET_CATEGORIES } from './model.js';
+import { PAPERS, FONTS, LED_SWATCHES, PRESETS, defaultProject, makeItem, itemLabel, paperById, defaultScaleK, scaleKFor, calibKey, usableArea, signIsBlank, fillOf, makeBand, makeLamp, makeLampRow, LAMP_COLORS, sheetCount, PRESET_CATEGORIES, makeShape, POLYGON_PRESETS, SHAPE_KINDS } from './model.js';
+import { buildShapeCanvas, selectedShape, selectShape, normalizePolygon } from './drawingui.js';
 import { layoutSheet, rulerLength } from './layout.js';
 import { renderSheet, renderItemThumb, fontsInUse, setImageLoadedCallback, getImage, getEditedImage } from './render.js';
 import { normalizeEdits, makeRecolor, detectBorderColor, colorAt, downscaleDataURL, hasEdits, opaqueRatio } from './imageedit.js';
-import { exportPNG, exportCanvas, printSheet, colorCorrectionActive } from './export.js';
+import { exportPNG, exportCanvas, printSheet, colorCorrectionActive, saveItemImage } from './export.js';
 import { initColorUI, syncColorPanel } from './colorui.js';
 import { applyProfileToCanvas } from './colorcal.js';
 import { saveLocal, loadLocal, clearLocal, exportProjectJSON, readProjectFile, readImageFile } from './storage.js';
@@ -67,7 +68,8 @@ function init() {
   });
 
   $('btn-add').addEventListener('click', () => {
-    const it = makeItem($('add-type').value);
+    const type = $('add-type').value;
+    const it = makeItem(type, type === 'drawing' ? { shapes: [makeShape('rect', { w: 0.9, h: 0.8, radius: 20 }), makeShape('ellipse', { x: 0.35 }), makeShape('ellipse', { x: 0.65 })] } : {});
     project.items.push(it); selectedId = it.id; update();
   });
   $('btn-preset').addEventListener('click', async () => {
@@ -202,6 +204,9 @@ async function ensureFonts() {
 // ------------------------------------------------------------------ 更新
 // 再描画は次のタスクまで遅らせる。change イベント（Tab で離れた瞬間）に同期でフォームを
 // 作り直すと、ブラウザが移そうとしていた次の要素ごと消えてフォーカスが失われるため。
+// 図形シール: 図形ごとに、編集中の頂点の番号
+const vertexSel = new Map();
+
 // スポイト: 元画像をクリックして色を拾う対象（null なら無効）
 let pickTarget = null;     // { key, label, apply(hex) }
 
@@ -302,8 +307,8 @@ function renderList() {
     const name = document.createElement('span'); name.className = 'name'; name.textContent = itemLabel(it);
     if (signIsBlank(it)) { name.textContent += '（無地）'; name.title = '表示するパーツがありません。背景色だけで印刷されます'; }
     const meta = document.createElement('span'); meta.className = 'meta';
-    meta.textContent = it.type === 'lamp' && it.pair === 'mirror' ? `${it.w}×${it.h} mm ×${it.copies} 組` : `${it.w}×${it.h} mm ×${it.copies}`;
-    li.setAttribute('aria-label', `${name.textContent}、${it.w}×${it.h} mm、${it.type === 'lamp' && it.pair === 'mirror' ? `${it.copies} 組（${sheetCount(it)} 枚）` : `${it.copies} 枚`}`);
+    meta.textContent = it.pair === 'mirror' && sheetCount(it) > it.copies ? `${it.w}×${it.h} mm ×${it.copies} 組` : `${it.w}×${it.h} mm ×${it.copies}`;
+    li.setAttribute('aria-label', `${name.textContent}、${it.w}×${it.h} mm、${it.pair === 'mirror' && sheetCount(it) > it.copies ? `${it.copies} 組（${sheetCount(it)} 枚）` : `${it.copies} 枚`}`);
     const actions = document.createElement('span'); actions.className = 'actions';
     const mk = (label, title, fn) => {
       const b = document.createElement('button'); b.textContent = label; b.title = title; b.setAttribute('aria-label', title);
@@ -680,7 +685,7 @@ function renderEditor() {
     const reset = document.createElement('button'); reset.type = 'button'; reset.className = 'btn small danger';
     reset.textContent = '編集をすべて戻す'; reset.dataset.key = keyFor('リセット');
     reset.disabled = !hasEdits(E);
-    reset.addEventListener('click', () => { it.edits = normalizeEdits(null); pickTarget = null; requestFocus(keyFor('縦横比')); update(); toast('画像の編集を元に戻しました'); });
+    reset.addEventListener('click', () => { it.edits = normalizeEdits(null); pickTarget = null; requestFocus(fitBtn.dataset.key); update(); toast('画像の編集を元に戻しました'); });
     acts.append(fitBtn, reset); sm.appendChild(acts);
   };
 
@@ -738,7 +743,12 @@ function renderEditor() {
   const g = sec(null);
   g.appendChild(field('名前（任意）', text(() => it.name, v => { it.name = v; })));
   row(g, field('幅 mm', num(() => it.w, v => { it.w = v; }, 0.1, 1)), field('高さ mm', num(() => it.h, v => { it.h = v; }, 0.1, 1)),
-    field(it.type === 'lamp' && it.pair === 'mirror' ? '組数' : '枚数', num(() => it.copies, v => { it.copies = v; }, 1, 0)));
+    field(it.pair === 'mirror' && sheetCount(it) > it.copies ? '組数' : '枚数', num(() => it.copies, v => { it.copies = v; }, 1, 0)));
+  // このシールだけを画像で保存（色補正がオンなら補正をかける）
+  const saveImg = document.createElement('button'); saveImg.type = 'button'; saveImg.className = 'btn small';
+  saveImg.textContent = 'このシールだけ画像で保存（600 dpi）'; saveImg.dataset.key = keyFor('画像で保存');
+  saveImg.addEventListener('click', async () => { await ensureFonts(); const c = await saveItemImage(it, project, 600); toast(`${c.width}×${c.height} px の画像を保存しました`); });
+  g.appendChild(saveImg);
 
   if (it.type === 'sign') {
     const s1 = sec('表示器');
@@ -803,6 +813,91 @@ function renderEditor() {
     row(s1, color('文字色', () => it.color, v => { it.color = v; }));
     row(s1, field('フォント', fontSel()), field('太さ', weightSel()));
     row(s1, field('揃え', sel([['left', '左'], ['center', '中央'], ['right', '右']], () => it.align, v => { it.align = v; })), field('内側余白 %', num(() => it.padding, v => { it.padding = v; }, 1, 0)), field('字間 %', num(() => it.letterSpacing, v => { it.letterSpacing = v; }, 1, -20)));
+    backgroundEditor();
+  } else if (it.type === 'drawing') {
+    const sp = sec('左右');
+    row(sp, field('左右', sel([['single', '1 枚ずつ（左右同じ）'], ['mirror', '左右ペア（2 枚目は鏡写し）']], () => it.pair || 'single', v => { it.pair = v; })));
+
+    const sc = sec('図形の編集');
+    const canvasKey = `${it.id}:図形:キャンバス`;
+    sc.appendChild(buildShapeCanvas(it, {
+      key: canvasKey,
+      onLive: () => renderPreview(),
+      onCommit: () => { requestFocus(canvasKey); update(); },
+      onDelete: sh => { it.shapes.splice(it.shapes.indexOf(sh), 1); requestFocus(canvasKey); update(); },
+    }));
+    const cn = document.createElement('p'); cn.className = 'note';
+    cn.textContent = '図形をクリックして選び、ドラッグで移動、四隅の四角で大きさ（Shift で縦横比を保つ）、上の丸で回転（Shift で 15° ずつ）。多角形は青い点で頂点を動かせます。キーボードでは矢印キーで移動、Alt＋矢印で大きさ、[ ] で回転、Delete で削除。';
+    sc.appendChild(cn);
+    const add = document.createElement('div'); add.className = 'row shape-add';
+    for (const [label, mk] of [['＋ 四角', () => makeShape('rect')], ['＋ 丸', () => makeShape('ellipse')],
+      ['＋ 三角', () => makeShape('polygon', { points: POLYGON_PRESETS.triangle.points })], ['＋ 多角形', () => makeShape('polygon', { points: POLYGON_PRESETS.hexagon.points, w: 0.45, h: 0.6 })]]) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'btn small'; b.textContent = label;
+      b.dataset.key = keyFor(label);
+      b.setAttribute('aria-label', `${label.replace('＋ ', '')}を追加`);
+      b.addEventListener('click', () => { const sh = mk(); it.shapes.push(sh); selectShape(it, sh.id); requestFocus(canvasKey); update(); });
+      add.appendChild(b);
+    }
+    sc.appendChild(add);
+
+    // 重なり順の一覧（上が手前）
+    const sl = sec('図形の一覧（上が手前）');
+    const cur = selectedShape(it);
+    const ul = document.createElement('ul'); ul.className = 'shape-list';
+    [...it.shapes].reverse().forEach(sh => {
+      const i = it.shapes.indexOf(sh), n = it.shapes.length;
+      const li = document.createElement('li'); if (sh === cur) li.classList.add('active');
+      const sw = document.createElement('span'); sw.className = 'shape-swatch'; sw.style.background = sh.color;
+      const pick = document.createElement('button'); pick.type = 'button'; pick.className = 'shape-pick';
+      pick.textContent = `${SHAPE_KINDS[sh.kind] || '図形'}${sh.hidden ? '（非表示）' : ''}`;
+      pick.setAttribute('aria-pressed', String(sh === cur)); pick.dataset.key = `${it.id}:図形:${sh.id}:選ぶ`;
+      pick.setAttribute('aria-label', `${n - i} 番目の図形: ${SHAPE_KINDS[sh.kind] || '図形'} ${sh.color}${sh.hidden ? '（非表示）' : ''}を選ぶ`);
+      pick.addEventListener('click', () => { selectShape(it, sh.id); requestFocus(pick.dataset.key); update(); });
+      const acts = document.createElement('span'); acts.className = 'band-actions';
+      const mk = (label, aria, fn, disabled) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn small'; b.textContent = label; b.setAttribute('aria-label', aria); b.disabled = !!disabled; b.dataset.key = `${it.id}:図形:${sh.id}:${aria}`; b.addEventListener('click', fn); return b; };
+      acts.append(
+        mk('↑', '手前へ', () => { [it.shapes[i + 1], it.shapes[i]] = [it.shapes[i], it.shapes[i + 1]]; requestFocus(`${it.id}:図形:${sh.id}:手前へ`); update(); }, i === n - 1),
+        mk('↓', '奥へ', () => { [it.shapes[i - 1], it.shapes[i]] = [it.shapes[i], it.shapes[i - 1]]; requestFocus(`${it.id}:図形:${sh.id}:奥へ`); update(); }, i === 0),
+        mk(sh.hidden ? '表示' : '隠す', sh.hidden ? '表示する' : '隠す', () => { sh.hidden = !sh.hidden; requestFocus(`${it.id}:図形:${sh.id}:${sh.hidden ? '表示する' : '隠す'}`); update(); }),
+        mk('⧉', '複製', () => { const c = makeShape(sh.kind, { ...JSON.parse(JSON.stringify(sh)), x: sh.x + 0.05, y: sh.y + 0.05 }); it.shapes.splice(i + 1, 0, c); selectShape(it, c.id); requestFocus(`${it.id}:図形:${c.id}:選ぶ`); update(); }),
+        mk('✕', '削除', () => { it.shapes.splice(i, 1); requestFocus(canvasKey); update(); }),
+      );
+      li.append(sw, pick, acts); ul.appendChild(li);
+    });
+    if (!it.shapes.length) { const e = document.createElement('p'); e.className = 'note'; e.textContent = '図形がありません。上のボタンで追加してください。'; sl.appendChild(e); }
+    sl.appendChild(ul);
+
+    // 選択中の図形
+    if (cur) {
+      const sf = sec('選択中の図形');
+      const mm = v => Math.round(v * 100) / 100;
+      row(sf, field('形', sel(Object.entries(SHAPE_KINDS), () => cur.kind, v => { cur.kind = v; if (v === 'polygon' && (!cur.points || cur.points.length < 3)) cur.points = POLYGON_PRESETS.triangle.points.map(p => p.slice()); })),
+        field('見た目', sel([['flat', 'ベタ塗り'], ['glow', '光って見える'], ['lens', 'レンズ風'], ['dots', 'LED の粒'], ['off', '消灯']], () => cur.style, v => { cur.style = v; })));
+      row(sf, color('色', () => cur.color, v => { cur.color = v; }));
+      if (cur.style === 'dots') row(sf, field('粒の数（短い辺）', num(() => cur.dots, v => { cur.dots = Math.max(1, Math.min(12, Math.round(v))); }, 1, 1)));
+      row(sf, field('中心 X mm', num(() => mm(cur.x * it.w), v => { cur.x = v / it.w; }, 0.05, -100)), field('中心 Y mm', num(() => mm(cur.y * it.h), v => { cur.y = v / it.h; }, 0.05, -100)));
+      row(sf, field('幅 mm', num(() => mm(cur.w * it.w), v => { cur.w = Math.max(0.05, v) / it.w; }, 0.05, 0.05)), field('高さ mm', num(() => mm(cur.h * it.h), v => { cur.h = Math.max(0.05, v) / it.h; }, 0.05, 0.05)));
+      row(sf, field('回転 °', num(() => cur.rotate || 0, v => { cur.rotate = v; }, 1, -360)), field('角の丸み %', num(() => cur.radius || 0, v => { cur.radius = Math.max(0, Math.min(50, v)); }, 1, 0)));
+      row(sf, field('縁の太さ mm（0 でなし）', num(() => cur.stroke || 0, v => { cur.stroke = Math.max(0, v); }, 0.05, 0)), color('縁の色', () => cur.strokeColor, v => { cur.strokeColor = v; }));
+      if (cur.kind === 'polygon') {
+        const sv = sec('多角形の頂点');
+        row(sv, field('型紙から形を選ぶ', sel([['', '（選ぶ）'], ...Object.entries(POLYGON_PRESETS).map(([k, v]) => [k, v.name])], () => '', v => { if (v) cur.points = POLYGON_PRESETS[v].points.map(p => p.slice()); })));
+        const vi = Math.min(vertexSel.get(cur.id) ?? 0, cur.points.length - 1);
+        row(sv, field('編集する頂点', sel(cur.points.map((_, k) => [String(k), `頂点 ${k + 1}`]), () => String(vi), v => { vertexSel.set(cur.id, Number(v)); })));
+        // 頂点の位置は、図形の枠に対する % で表す（中心が 0、端が ±50）
+        row(sv, field('頂点の X %（−50〜50）', num(() => Math.round(cur.points[vi][0] * 1000) / 10, v => { cur.points[vi][0] = v / 100; normalizePolygon(it, cur); }, 1, -100)),
+          field('頂点の Y %（−50〜50）', num(() => Math.round(cur.points[vi][1] * 1000) / 10, v => { cur.points[vi][1] = v / 100; normalizePolygon(it, cur); }, 1, -100)));
+        const va = document.createElement('div'); va.className = 'row';
+        const addV = document.createElement('button'); addV.type = 'button'; addV.className = 'btn small'; addV.textContent = '頂点を追加'; addV.dataset.key = keyFor('頂点を追加');
+        addV.setAttribute('aria-label', `頂点 ${vi + 1} と次の頂点の間に頂点を追加`);
+        const addKey = addV.dataset.key;   // 押したときの欄名ではなく、作ったときのキーで戻す
+        addV.addEventListener('click', () => { const a = cur.points[vi], b = cur.points[(vi + 1) % cur.points.length]; cur.points.splice(vi + 1, 0, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]); vertexSel.set(cur.id, vi + 1); requestFocus(addKey); update(); });
+        const delV = document.createElement('button'); delV.type = 'button'; delV.className = 'btn small danger'; delV.textContent = '頂点を削除'; delV.dataset.key = keyFor('頂点を削除');
+        delV.setAttribute('aria-label', `頂点 ${vi + 1} を削除`); delV.disabled = cur.points.length <= 3;
+        delV.addEventListener('click', () => { cur.points.splice(vi, 1); normalizePolygon(it, cur); vertexSel.set(cur.id, Math.max(0, vi - 1)); requestFocus(addKey); update(); });
+        va.append(addV, delV); sv.appendChild(va);
+      }
+    }
     backgroundEditor();
   } else if (it.type === 'lamp') {
     const sp = sec('左右');

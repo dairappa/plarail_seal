@@ -140,12 +140,51 @@ function lampRowsFromLegacy(it) {
   return [makeLampRow({ ...common, lamps })];
 }
 
+// 図形を組み合わせるシール。図形はシールに対する割合で持つ（x, y は中心、w, h は大きさ。0〜1）。
+// 多角形の頂点は図形の枠に対する割合（中心が 0、端が ±0.5）
+export const POLYGON_PRESETS = {
+  triangle: { name: '三角形', points: [[0, -0.5], [0.5, 0.5], [-0.5, 0.5]] },
+  right: { name: '直角三角形', points: [[-0.5, 0.5], [0.5, -0.5], [0.5, 0.5]] },
+  square: { name: '四角形', points: [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]] },
+  trapezoid: { name: '台形', points: [[-0.3, -0.5], [0.3, -0.5], [0.5, 0.5], [-0.5, 0.5]] },
+  parallelogram: { name: '平行四辺形', points: [[-0.25, -0.5], [0.5, -0.5], [0.25, 0.5], [-0.5, 0.5]] },
+  pentagon: { name: '五角形', points: regular(5) },
+  hexagon: { name: '六角形', points: regular(6) },
+};
+function regular(n) {
+  return Array.from({ length: n }, (_, i) => {
+    const a = -Math.PI / 2 + i * 2 * Math.PI / n;
+    return [Math.round(Math.cos(a) * 0.5 * 1000) / 1000, Math.round(Math.sin(a) * 0.5 * 1000) / 1000];
+  });
+}
+export const SHAPE_KINDS = { rect: '四角', ellipse: '丸・楕円', polygon: '多角形' };
+
+/** 新しい図形。kind は rect / ellipse / polygon（polygon は型紙の名前も指定できる） */
+export function makeShape(kind = 'rect', o = {}) {
+  const base = {
+    rect: { kind: 'rect', w: 0.6, h: 0.5, color: '#2a2b30', style: 'flat', radius: 15 },
+    ellipse: { kind: 'ellipse', w: 0.3, h: 0.45, color: LAMP_COLORS.head, style: 'glow', radius: 0 },
+    polygon: { kind: 'polygon', w: 0.5, h: 0.6, color: '#2a2b30', style: 'flat', radius: 10, points: POLYGON_PRESETS.triangle.points },
+  }[kind] || {};
+  const sh = { x: 0.5, y: 0.5, rotate: 0, stroke: 0, strokeColor: '#c0c0c0', dots: 3, hidden: false, ...base, ...o };
+  sh.points = (sh.points || []).map(p => p.slice());
+  sh.id = uid();
+  return sh;
+}
+
+const DRAWING_BASE = {
+  type: 'drawing', name: '', w: 6, h: 4, copies: 1, pair: 'single',
+  bg: '#ffffff', fill: solidFill('#ffffff'),
+  shapes: [],
+};
+
 /** プリセットのカテゴリ（表示順） */
 export const PRESET_CATEGORIES = [
   { id: 'sign', name: '行先表示（方向幕・LED）' },
   { id: 'lamp-basic', name: '前照灯・尾灯: 基本の形' },
   { id: 'lamp-combo', name: '前照灯・尾灯: 組み合わせ・2 段' },
   { id: 'lamp-shape', name: '前照灯・尾灯: 斜め・変形' },
+  { id: 'shapes', name: '図形を組み合わせる' },
   { id: 'band', name: '帯・ライン' },
   { id: 'text', name: '文字・車番' },
 ];
@@ -402,6 +441,27 @@ export const PRESETS = [
       rows: [lampRow({ lamps: [makeLamp(LAMP_COLORS.led), makeLamp(LAMP_COLORS.led)], shape: 'rect', aspect: 1.4, radius: 40, size: 62, distribute: 'left', gap: 25 })],
     },
   },
+  // ---- 図形を組み合わせる
+  {
+    id: 'shape-triangle-light', category: 'shapes',
+    name: '三角形のケースに黄・白の 2 灯と尾灯（左右ペア）',
+    item: {
+      ...DRAWING_BASE, name: '三角形ケースのライト', w: 6, h: 4.2, pair: 'mirror',
+      shapes: [
+        makeShape('polygon', { x: 0.5, y: 0.52, w: 0.96, h: 0.9, color: '#232428', radius: 32,
+          points: [[-0.5, 0.16], [0.36, -0.5], [0.5, -0.36], [0.5, 0.5], [-0.5, 0.5]] }),
+        makeShape('polygon', { x: 0.7, y: 0.31, w: 0.34, h: 0.2, color: '#9b1212', style: 'off', radius: 12,
+          points: [[-0.5, 0.5], [0.42, -0.5], [0.5, 0.5]] }),
+        makeShape('ellipse', { x: 0.27, y: 0.66, w: 0.26, h: 0.37, color: '#ffe23a', style: 'glow' }),
+        makeShape('ellipse', { x: 0.6, y: 0.6, w: 0.26, h: 0.37, color: '#bff3ff', style: 'glow' }),
+      ],
+    },
+  },
+  {
+    id: 'shape-blank', category: 'shapes',
+    name: '空の図形シール（ケースだけ）',
+    item: { ...DRAWING_BASE, name: '図形シール', shapes: [makeShape('rect', { w: 0.9, h: 0.8, radius: 20 })] },
+  },
   {
     id: 'car-number', category: 'text',
     name: '車番（文字シール）',
@@ -410,7 +470,7 @@ export const PRESETS = [
 ];
 
 function baseOf(type) {
-  return type === 'sign' ? SIGN_BASE : type === 'text' ? TEXT_BASE : type === 'lamp' ? LAMP_BASE : IMAGE_BASE;
+  return type === 'sign' ? SIGN_BASE : type === 'text' ? TEXT_BASE : type === 'lamp' ? LAMP_BASE : type === 'drawing' ? DRAWING_BASE : IMAGE_BASE;
 }
 
 export function makeItem(type, overrides = {}) {
@@ -418,6 +478,7 @@ export function makeItem(type, overrides = {}) {
   // 深いコピー（kind/dest オブジェクトを共有しないように）
   const item = JSON.parse(JSON.stringify({ ...base, ...overrides }));
   item.id = uid();
+  if (Array.isArray(item.shapes)) item.shapes.forEach(sh => { sh.id = uid(); });
   return item;
 }
 
@@ -432,13 +493,14 @@ export function itemLabel(item) {
   }
   if (item.type === 'text') return (item.text || '文字').split('\n')[0];
   if (item.type === 'lamp') return '前照灯・尾灯';
+  if (item.type === 'drawing') return '図形';
   return '画像';
 }
 
 /** シート上に並ぶ枚数（左右ペアは 1 組で 2 枚） */
 export function sheetCount(item) {
   const n = Math.max(0, Math.floor(item.copies ?? 1));
-  return item.type === 'lamp' && item.pair === 'mirror' ? n * 2 : n;
+  return (item.type === 'lamp' || item.type === 'drawing') && item.pair === 'mirror' ? n * 2 : n;
 }
 
 /** 行先表示に描かれる文字が 1 つもないか */
@@ -494,6 +556,9 @@ export function normalizeProject(raw) {
   p.items = (raw.items || []).map(it => {
     const base = baseOf(it.type);
     const m = JSON.parse(JSON.stringify({ ...base, ...it }));
+    if (it.type === 'drawing') {
+      m.shapes = (Array.isArray(it.shapes) ? it.shapes : []).map(sh => ({ ...makeShape(sh.kind || 'rect'), ...sh, id: sh.id || uid() }));
+    }
     if (it.type === 'lamp') {
       m.housing = { ...LAMP_BASE.housing, ...(it.housing || {}) };
       m.rows = Array.isArray(it.rows) && it.rows.length ? it.rows.map(r => makeLampRow(r)) : lampRowsFromLegacy(it);
